@@ -1,0 +1,45 @@
+import "lib.ooph" as json;
+import "../check/lib.ooph" as check;
+
+// Parses and writes back, or gives the error.
+func round(text: string) -> string {
+    match json.parse(text) {
+        case ok(v) then { return json.stringify(v); }
+        case err(e) then { return "error: " + e.message; }
+    }
+}
+
+func main() -> int {
+    var t: check.Suite = new check.Suite("json");
+    foreach same: string in ["null", "true", "false", "0", "-12", "2.5", "\"hi\"", "[]", "{}",
+            "[1,[2,3],{\"a\":null}]", "{\"b\":1,\"a\":2}", "9223372036854775807",
+            "\"q\\\" b\\\\ n\\n t\\t\""] {
+        t.equal(same, round(same), same);
+    }
+    t.equal("spaces", round(" { \"a\" : [ 1 , 2 ] } \n"), "{\"a\":[1,2]}");
+    t.equal("exponent", round("1e3"), "1000.0");
+    t.equal("unicode", round("\"\\u00e9 \\ud83d\\ude00 \\/\""), "\"é 😀 /\"");
+    t.equal("control", round("\"\\u0001\\u001f\""), "\"\\u0001\\u001f\"");
+
+    foreach bad: string in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "tru", "\"open", "[1] 2",
+            "\"\\x\"", "\"\\ud800\"", "-", "1e999", "{a:1}", "\"\\u0000\""] {
+        t.that($"rejects {bad}", round(bad).startsWith("error: "));
+    }
+    t.equal("position", round("{\n  \"a\": ?\n}"), "error: line 2, column 8: expected a value");
+
+    var deep: string[] = [];
+    for i: int = 1 to 5000 { deep.add("["); }
+    t.that("very deep input is an error, not a crash", round(deep.join("")).contains("too deeply"));
+
+    var doc: json.Value = json.parse("{\"name\":\"frog\",\"hops\":[3,4.5],\"wet\":true}").value();
+    t.equal("get text", json.text(json.get(doc, "name"), "?"), "frog");
+    t.equal("get item", json.integer(json.at(json.get(doc, "hops"), 0), 0).toInt(), 3);
+    t.near("get number", json.number(json.at(json.get(doc, "hops"), 1), 0.0), 4.5);
+    t.equal("get bool", json.boolean(json.get(doc, "wet"), false), true);
+    t.equal("missing", json.text(json.get(doc, "none"), "?"), "?");
+    t.equal("length", json.length(doc), 3);
+
+    var made: json.Value = json.Value.Object(["list": json.Value.Array([json.Value.Integer(1)])]);
+    t.equal("pretty", json.pretty(made), "{\n  \"list\": [\n    1\n  ]\n}");
+    return t.done();
+}

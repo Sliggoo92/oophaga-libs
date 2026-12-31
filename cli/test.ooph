@@ -1,0 +1,37 @@
+import "lib.ooph" as cli;
+import "../check/lib.ooph" as check;
+
+func parser() -> cli.Parser {
+    var p: cli.Parser = new cli.Parser("tool", "Does things.");
+    p.flag("verbose", "v", "say more");
+    p.option("out", "o", "a.txt", "where to write");
+    p.option("count", "", "1", "how many");
+    return p;
+}
+
+func problem(words: string[]) -> string {
+    match parser().parse(words) {
+        case ok(m) then { return ""; }
+        case err(e) then { return e.message; }
+    }
+}
+
+func main() -> int {
+    var t: check.Suite = new check.Suite("cli");
+    var m: cli.Matches = parser().parse(["one", "-v", "--out=x.txt", "--count", "5", "two", "--", "-z"]).value();
+    t.equal("flag", m.has("verbose"), true);
+    t.equal("equals form", m.get("out"), "x.txt");
+    t.equal("number", m.get_int("count").valueOr(0), 5);
+    t.equal("rest", m.rest.join(","), "one,two,-z");
+
+    var d: cli.Matches = parser().parse([]).value();
+    t.equal("default", d.get("out"), "a.txt");
+    t.equal("not given", d.has("verbose"), false);
+
+    t.equal("unknown", problem(["--nope"]), "unknown option '--nope'");
+    t.equal("no value", problem(["-o"]), "'-o' needs a value");
+    t.equal("flag value", problem(["--verbose=1"]), "'--verbose' does not take a value");
+    t.equal("empty value", parser().parse(["--out="]).value().get("out"), "");
+    t.that("help", parser().help().contains("-o, --out <value>"));
+    return t.done();
+}

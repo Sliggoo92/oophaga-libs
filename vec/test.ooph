@@ -1,0 +1,23 @@
+import "lib.ooph" as vec;
+import "../check/lib.ooph" as check;
+
+func main() -> int {
+    var t: check.Suite = new check.Suite("vec");
+    var a: vec.V2 = new vec.V2(3.0, 4.0);
+    var b: vec.V2 = new vec.V2(1.0, 1.0);
+    t.near("length", a.length(), 5.0);
+    t.near("sum", a.plus(b).x, 4.0);
+    t.near("difference", a.minus(b).y, 3.0);
+    t.near("dot", a.dot(b), 7.0);
+    t.near("unit", a.normalized().length(), 1.0);
+    t.near("zero stays zero", new vec.V2().normalized().length(), 0.0);
+    t.near("rotate", new vec.V2(1.0, 0.0).rotated(3.14159265358979 / 2.0).y, 1.0);
+    t.near("halfway", a.lerp(b, 0.5).x, 2.0);
+    var r: vec.Rect = new vec.Rect(0.0, 0.0, 10.0, 10.0);
+    t.equal("inside", r.contains(a), true);
+    t.equal("right edge is outside", r.contains(new vec.V2(10.0, 1.0)), false);
+    t.equal("overlap", r.overlaps(new vec.Rect(9.0, 9.0, 5.0, 5.0)), true);
+    t.equal("touching is not overlap", r.overlaps(new vec.Rect(10.0, 0.0, 5.0, 5.0)), false);
+    t.near("center", r.center().x, 5.0);
+    return t.done();
+}

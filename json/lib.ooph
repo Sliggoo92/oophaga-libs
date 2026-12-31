@@ -1,0 +1,389 @@
+// JSON reading and writing.
+namespace json;
+
+export enum Value {
+    Null,
+    Bool(bool),
+    Integer(int64),
+    Number(double),
+    Text(string),
+    Array(Value[]),
+    Object(Dictionary<string, Value>)
+}
+
+const MAX_DEPTH: int = 200;
+
+// ---------------------------------------------------------------- reading ----
+
+class Reader {
+    var text: string;
+    var at: int = 0;
+    var problem: string = "";
+
+    Reader(text: string) { self.text = text; }
+
+    func failed() -> bool { return problem <> ""; }
+
+    // Keeps the first problem and where it was.
+    func fail(what: string) -> void {
+        if failed() then { return; }
+        var line: int = 1;
+        var column: int = 1;
+        for i: int = 0 to at.min(text.length) - 1 {
+            if text[i] == '\n' then {
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        problem = $"line {line}, column {column}: {what}";
+    }
+
+    func peek() -> char {
+        var none: char;
+        return if at < text.length then text[at] else none;
+    }
+
+    func space() -> void {
+        while at < text.length and (peek() == ' ' or peek() == '\n' or peek() == '\r' or peek() == '\t') then {
+            at++;
+        }
+    }
+
+    func eat(c: char) -> bool {
+        space();
+        if at < text.length and peek() == c then {
+            at++;
+            return true;
+        }
+        return false;
+    }
+
+    func word(expected: string, value: Value) -> Value {
+        for i: int = 0 to expected.length - 1 {
+            if peek() <> expected[i] then {
+                fail($"expected '{expected}'");
+                return Value.Null;
+            }
+            at++;
+        }
+        return value;
+    }
+
+    func value(depth: int) -> Value {
+        if depth > MAX_DEPTH then {
+            fail("nested too deeply");
+            return Value.Null;
+        }
+        space();
+        match peek() {
+            case '{' then { return object(depth); }
+            case '[' then { return array(depth); }
+            case '"' then { return Value.Text(string_body()); }
+            case 't' then { return word("true", Value.Bool(true)); }
+            case 'f' then { return word("false", Value.Bool(false)); }
+            case 'n' then { return word("null", Value.Null); }
+            case '-', '0'..'9' then { return number(); }
+            else then {
+                fail(if at >= text.length then "the text ended early" else "expected a value");
+                return Value.Null;
+            }
+        }
+    }
+
+    func object(depth: int) -> Value {
+        at++;
+        var fields: Dictionary<string, Value> = [:];
+        if eat('}') then { return Value.Object(fields); }
+        while not failed() then {
+            space();
+            if peek() <> '"' then {
+                fail("expected a name in quotes");
+                break;
+            }
+            var key: string = string_body();
+            if not eat(':') then {
+                fail("expected ':'");
+                break;
+            }
+            // A repeated name keeps the last value.
+            fields[key] = value(depth + 1);
+            if eat('}') then { break; }
+            if not eat(',') then { fail("expected ',' or '}'"); }
+        }
+        return Value.Object(fields);
+    }
+
+    func array(depth: int) -> Value {
+        at++;
+        var items: Value[] = [];
+        if eat(']') then { return Value.Array(items); }
+        while not failed() then {
+            items.add(value(depth + 1));
+            if eat(']') then { break; }
+            if not eat(',') then { fail("expected ',' or ']'"); }
+        }
+        return Value.Array(items);
+    }
+
+    func hex4() -> int {
+        var total: int = 0;
+        for i: int = 1 to 4 {
+            var c: char = peek();
+            var digit: int = -1;
+            match c {
+                case '0'..'9' then { digit = c.toInt() - '0'.toInt(); }
+                case 'a'..'f' then { digit = c.toInt() - 'a'.toInt() + 10; }
+                case 'A'..'F' then { digit = c.toInt() - 'A'.toInt() + 10; }
+                else then {
+                    fail("expected four hex digits after \\u");
+                    return 0;
+                }
+            }
+            total = total * 16 + digit;
+            at++;
+        }
+        return total;
+    }
+
+    // The code point after `\u`, joining the two halves of a surrogate pair.
+    func unicode() -> string {
+        var code: int = hex4();
+        if 0xD800 <= code <= 0xDBFF then {
+            var low: int = 0;
+            if peek() == '\\' then {
+                at++;
+                if peek() == 'u' then {
+                    at++;
+                    low = hex4();
+                }
+            }
+            if not (0xDC00 <= low <= 0xDFFF) then {
+                fail("half of a surrogate pair");
+                return "";
+            }
+            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        } else if 0xDC00 <= code <= 0xDFFF then {
+            fail("half of a surrogate pair");
+            return "";
+        }
+        if code == 0 then {
+            fail("Oophaga text cannot hold \\u0000");
+            return "";
+        }
+        return code.toChar().toString();
+    }
+
+    // Starts on the opening quote. Plain runs are copied in one piece.
+    func string_body() -> string {
+        at++;
+        var parts: string[] = [];
+        var start: int = at;
+        while at < text.length then {
+            var c: char = text[at];
+            if c == '"' then {
+                parts.add(text[start..at - 1]);
+                at++;
+                return parts.join("");
+            }
+            if c.toInt() < 32 then {
+                fail("a line break or control character inside a string");
+                return "";
+            }
+            if c <> '\\' then {
+                at++;
+                continue;
+            }
+            parts.add(text[start..at - 1]);
+            at++;
+            var escape: char = peek();
+            at++;
+            match escape {
+                case '"' then { parts.add("\""); }
+                case '\\' then { parts.add("\\"); }
+                case '/' then { parts.add("/"); }
+                case 'n' then { parts.add("\n"); }
+                case 't' then { parts.add("\t"); }
+                case 'r' then { parts.add("\r"); }
+                case 'b' then { parts.add(8.toChar().toString()); }
+                case 'f' then { parts.add(12.toChar().toString()); }
+                case 'u' then { parts.add(unicode()); }
+                else then { fail("unknown escape"); }
+            }
+            if failed() then { return ""; }
+            start = at;
+        }
+        fail("a string is missing its closing quote");
+        return "";
+    }
+
+    func digits() -> int {
+        var count: int = 0;
+        while '0' <= peek() <= '9' then {
+            at++;
+            count++;
+        }
+        return count;
+    }
+
+    func number() -> Value {
+        var start: int = at;
+        var whole: bool = true;
+        if peek() == '-' then { at++; }
+        var leading: char = peek();
+        var count: int = digits();
+        if count == 0 or (leading == '0' and count > 1) then {
+            fail("badly written number");
+            return Value.Null;
+        }
+        if peek() == '.' then {
+            whole = false;
+            at++;
+            if digits() == 0 then { fail("expected digits after '.'"); }
+        }
+        if peek() == 'e' or peek() == 'E' then {
+            whole = false;
+            at++;
+            if peek() == '+' or peek() == '-' then { at++; }
+            if digits() == 0 then { fail("expected digits in the exponent"); }
+        }
+        if failed() then { return Value.Null; }
+        var written: string = text[start..at - 1];
+        if whole then {
+            var i: int64? = written.parseInt64();
+            if i <> null then { return Value.Integer(i.value()); }
+        }
+        var d: double = written.parseDouble().valueOr(0.0);
+        if d - d <> 0.0 then { fail("number is too large"); }
+        return Value.Number(d);
+    }
+}
+
+export func parse(text: string) -> Result<Value, Error> {
+    var reader: Reader = new Reader(text);
+    var value: Value = reader.value(0);
+    reader.space();
+    if reader.at < text.length then { reader.fail("something extra after the value"); }
+    if reader.failed() then { return err(new Error(reader.problem)); }
+    return ok(value);
+}
+
+// ---------------------------------------------------------------- writing ----
+
+func quoted(s: string) -> string {
+    var parts: string[] = ["\""];
+    foreach c: char in s {
+        match c {
+            case '"' then { parts.add("\\\""); }
+            case '\\' then { parts.add("\\\\"); }
+            case '\n' then { parts.add("\\n"); }
+            case '\r' then { parts.add("\\r"); }
+            case '\t' then { parts.add("\\t"); }
+            else then {
+                if c.toInt() < 32 then {
+                    parts.add($"\\u{c.toInt():x}".replace("\\u", if c.toInt() < 16 then "\\u000" else "\\u00"));
+                } else {
+                    parts.add(c.toString());
+                }
+            }
+        }
+    }
+    parts.add("\"");
+    return parts.join("");
+}
+
+// `indent` is empty for one line.
+func render(v: Value, indent: string, margin: string, depth: int) -> string {
+    assert(depth <= MAX_DEPTH);   // also stops a value that contains itself
+    var inner: string = margin + indent;
+    var newline: string = if indent == "" then "" else "\n";
+    match v {
+        case Value.Null then { return "null"; }
+        case Value.Bool(b) then { return b.toString(); }
+        case Value.Integer(i) then { return i.toString(); }
+        case Value.Number(d) then {
+            // JSON has no infinity or "not a number".
+            return if d - d <> 0.0 then "null" else d.toString();
+        }
+        case Value.Text(s) then { return quoted(s); }
+        case Value.Array(items) then {
+            if items.length == 0 then { return "[]"; }
+            var parts: string[] = [];
+            foreach item: Value in items {
+                parts.add(inner + render(item, indent, inner, depth + 1));
+            }
+            return "[" + newline + parts.join("," + newline) + newline + margin + "]";
+        }
+        case Value.Object(fields) then {
+            if fields.length == 0 then { return "{}"; }
+            var colon: string = if indent == "" then ":" else ": ";
+            var parts: string[] = [];
+            foreach key: string in fields {
+                parts.add(inner + quoted(key) + colon + render(fields[key], indent, inner, depth + 1));
+            }
+            return "{" + newline + parts.join("," + newline) + newline + margin + "}";
+        }
+    }
+}
+
+export func stringify(v: Value) -> string { return render(v, "", "", 0); }
+export func pretty(v: Value) -> string { return render(v, "  ", "", 0); }
+
+// --------------------------------------------------------------- reaching in ----
+
+// A field of an object, or `Null` if there is none.
+export func get(v: Value, key: string) -> Value {
+    match v {
+        case Value.Object(fields) then {
+            return if fields.contains(key) then fields[key] else Value.Null;
+        }
+        else then { return Value.Null; }
+    }
+}
+
+export func at(v: Value, index: int) -> Value {
+    match v {
+        case Value.Array(items) then {
+            return if 0 <= index < items.length then items[index] else Value.Null;
+        }
+        else then { return Value.Null; }
+    }
+}
+
+export func length(v: Value) -> int {
+    match v {
+        case Value.Array(items) then { return items.length; }
+        case Value.Object(fields) then { return fields.length; }
+        else then { return 0; }
+    }
+}
+
+export func text(v: Value, fallback: string) -> string {
+    match v {
+        case Value.Text(s) then { return s; }
+        else then { return fallback; }
+    }
+}
+
+export func integer(v: Value, fallback: int64) -> int64 {
+    match v {
+        case Value.Integer(i) then { return i; }
+        else then { return fallback; }
+    }
+}
+
+export func number(v: Value, fallback: double) -> double {
+    match v {
+        case Value.Number(d) then { return d; }
+        case Value.Integer(i) then { return i.toDouble(); }
+        else then { return fallback; }
+    }
+}
+
+export func boolean(v: Value, fallback: bool) -> bool {
+    match v {
+        case Value.Bool(b) then { return b; }
+        else then { return fallback; }
+    }
+}

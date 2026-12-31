@@ -1,0 +1,119 @@
+// Command-line options: --name value, --name=value, -n value and flags.
+namespace cli;
+
+class Spec {
+    var name: string;
+    var short: string;
+    var help: string;
+    var fallback: string;
+    var is_flag: bool;
+}
+
+export class Matches {
+    var values: Dictionary<string, string> = [:];
+    var given: Dictionary<string, bool> = [:];
+    // Everything that was not an option, in order.
+    export var rest: string[] = [];
+
+    // Was this flag or option typed?
+    export func has(name: string) -> bool { return given.contains(name); }
+
+    // An option's value, or its default.
+    export func get(name: string) -> string {
+        assert(values.contains(name));   // asking for an option never declared
+        return values[name];
+    }
+
+    export func get_int(name: string) -> int? { return get(name).parseInt(); }
+}
+
+export class Parser {
+    var program: string;
+    var about: string;
+    var options: Spec[] = [];
+
+    export Parser(program: string, about: string) {
+        self.program = program;
+        self.about = about;
+    }
+
+    func add(name: string, short: string, fallback: string, help: string, is_flag: bool) -> void {
+        var o: Spec = new Spec();
+        o.name = name;
+        o.short = short;
+        o.fallback = fallback;
+        o.help = help;
+        o.is_flag = is_flag;
+        options.add(o);
+    }
+
+    // On or off. Pass "" for no short form.
+    export func flag(name: string, short: string, help: string) -> void {
+        add(name, short, "", help, true);
+    }
+
+    // Takes a value.
+    export func option(name: string, short: string, fallback: string, help: string) -> void {
+        add(name, short, fallback, help, false);
+    }
+
+    func find(word: string) -> Spec {
+        var nothing: Spec;
+        foreach o: Spec in options {
+            if word == "--" + o.name or (o.short <> "" and word == "-" + o.short) then { return o; }
+        }
+        return nothing;
+    }
+
+    export func parse(words: string[]) -> Result<Matches, Error> {
+        var found: Matches = new Matches();
+        foreach o: Spec in options {
+            if not o.is_flag then { found.values[o.name] = o.fallback; }
+        }
+        var i: int = 0;
+        var only_rest: bool = false;
+        while i < words.length then {
+            var word: string = words[i];
+            i++;
+            if only_rest or word.length < 2 or not word.startsWith("-") then {
+                found.rest.add(word);
+                continue;
+            }
+            if word == "--" then {
+                only_rest = true;
+                continue;
+            }
+            var value: string?;
+            var equals: int? = word.indexOf("=");
+            if word.startsWith("--") and equals <> null then {
+                value = word[equals.value() + 1..word.length - 1];
+                word = word[0..equals.value() - 1];
+            }
+            var o: Spec = find(word);
+            if o == null then { return err(new Error($"unknown option '{word}'")); }
+            found.given[o.name] = true;
+            if o.is_flag then {
+                if value <> null then { return err(new Error($"'{word}' does not take a value")); }
+                continue;
+            }
+            if value == null then {
+                if i >= words.length then { return err(new Error($"'{word}' needs a value")); }
+                value = words[i];
+                i++;
+            }
+            found.values[o.name] = value.value();
+        }
+        return ok(found);
+    }
+
+    export func help() -> string {
+        var lines: string[] = [about, "", $"usage: {program} [options] [arguments]", ""];
+        foreach o: Spec in options {
+            var names: string = (if o.short == "" then "    " else $"-{o.short}, ") + "--" + o.name;
+            if not o.is_flag then { names += " <value>"; }
+            var note: string = if o.fallback == "" then "" else $" (default: {o.fallback})";
+            lines.add($"  {names:-28}{o.help}{note}");
+        }
+        return lines.join("\n");
+    }
+}

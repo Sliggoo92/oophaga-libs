@@ -1,0 +1,42 @@
+// A small test helper.
+namespace check;
+import "math.h" as math;
+
+export class Suite {
+    export var passed: int = 0;
+    export var failed: int = 0;
+    var name: string;
+    // Set to stop failures being printed.
+    export var quiet: bool = false;
+
+    export Suite(name: string) { self.name = name; }
+
+    export func that(label: string, ok: bool) -> void {
+        if ok then {
+            passed++;
+        } else {
+            failed++;
+            if not quiet then { print($"FAIL {name}: {label}"); }
+        }
+    }
+
+    export func equal(label: string, got: int, want: int) -> void {
+        that($"{label} (got {got}, wanted {want})", got == want);
+    }
+    export func equal(label: string, got: string, want: string) -> void {
+        that($"{label} (got \"{got}\", wanted \"{want}\")", got == want);
+    }
+    export func equal(label: string, got: bool, want: bool) -> void {
+        that($"{label} (got {got}, wanted {want})", got == want);
+    }
+    // For numbers with a fraction, which are rarely exactly equal.
+    export func near(label: string, got: double, want: double) -> void {
+        that($"{label} (got {got}, wanted {want})", math.fabs(got - want) < 0.000001);
+    }
+
+    // Prints the totals. Return this from `main`: 0 if everything passed.
+    export func done() -> int {
+        print($"{name}: {passed} passed, {failed} failed");
+        return if failed == 0 then 0 else 1;
+    }
+}

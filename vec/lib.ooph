@@ -1,0 +1,60 @@
+// 2D points, directions and rectangles.
+namespace vec;
+import "math.h" as math;
+
+export struct V2 {
+    export var x: double = 0.0;
+    export var y: double = 0.0;
+    export V2() {}
+    export V2(x: double, y: double) { self.x = x; self.y = y; }
+
+    export func plus(o: V2) -> V2 { return new V2(x + o.x, y + o.y); }
+    export func minus(o: V2) -> V2 { return new V2(x - o.x, y - o.y); }
+    export func times(k: double) -> V2 { return new V2(x * k, y * k); }
+    export func dot(o: V2) -> double { return x * o.x + y * o.y; }
+    export func length() -> double { return math.hypot(x, y); }
+    export func distance(o: V2) -> double { return minus(o).length(); }
+
+    // Length 1 in the same direction. Zero stays zero.
+    export func normalized() -> V2 {
+        var n: double = length();
+        return if n > 0.0 then times(1.0 / n) else new V2();
+    }
+
+    // Counter-clockwise when y points up, in radians.
+    export func rotated(angle: double) -> V2 {
+        var c: double = math.cos(angle);
+        var s: double = math.sin(angle);
+        return new V2(x * c - y * s, x * s + y * c);
+    }
+
+    export func angle() -> double { return math.atan2(y, x); }
+
+    // Part of the way to `o`: 0 is here, 1 is there.
+    export func lerp(o: V2, t: double) -> V2 { return plus(o.minus(self).times(t)); }
+}
+
+export struct Rect {
+    export var x: double = 0.0;
+    export var y: double = 0.0;
+    export var width: double = 0.0;
+    export var height: double = 0.0;
+    export Rect() {}
+    export Rect(x: double, y: double, width: double, height: double) {
+        self.x = x;
+        self.y = y;
+        self.width = width;
+        self.height = height;
+    }
+
+    export func center() -> V2 { return new V2(x + width / 2.0, y + height / 2.0); }
+
+    // The left and top edges are inside; the right and bottom ones are not.
+    export func contains(p: V2) -> bool {
+        return x <= p.x and p.x < x + width and y <= p.y and p.y < y + height;
+    }
+
+    export func overlaps(o: Rect) -> bool {
+        return x < o.x + o.width and o.x < x + width and y < o.y + o.height and o.y < y + height;
+    }
+}
